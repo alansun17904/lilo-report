@@ -49,14 +49,14 @@
 \maketitle
 
 \begin{abstract}
-How long should a language model keep exact context in its key-value (KV) cache? During a long reasoning turn, a model may need to revisit tool outputs, verify earlier deductions, and track several details simultaneously. Once the turn ends, much of that context no longer needs verbatim storage and can be compressed to make room for what follows. We introduce \textbf{Lock-In Lock-Out (LILO) Attention}, which pairs exact softmax attention over a live KV window with a fixed-size linear-attention state. While \textit{locked in}, each KV group appends tokens to its live cache while reading older context from the compressed state. When it \textit{locks out}, a learned Gated DeltaNet update folds the cached window into the state and frees its KV entries. We further stagger lock-outs across KV groups so a layer never clears all live windows at once. Across associative recall, 32K language modeling, and serving memory benchmarks, LILO approaches dense recall on MQAR, improves long-range recall and smooths cache usage through staggering, outperforms StreamingLLM at 32K context, and maintains bounded GPU memory.
+How long should a language model keep exact context in its key-value (KV) cache? During a long reasoning turn, a model may need to revisit tool outputs, verify earlier deductions, and track several details simultaneously. Once the turn ends, much of that context no longer needs verbatim storage and can be compressed to make room for what follows. We introduce \textbf{Lock-In Lock-Out (LILO) Attention}, which pairs exact softmax attention over a live KV window with a fixed-size linear-attention state. While \textit{locked in}, each KV group appends tokens to its live cache while reading older context from the compressed state. When it \textit{locks out}, a learned Gated DeltaNet update folds the cached window into the state and frees its KV entries. We further stagger lock-outs across KV groups so a layer never clears all live windows at once. Across associative recall, 32K language modeling, and serving memory benchmarks, LILO approaches dense recall on Multi-Query Associative Recall (MQAR), improves long-range recall and smooths cache usage through staggering, outperforms StreamingLLM at 32K context, and maintains bounded GPU memory.
 \end{abstract}
 
 % ============================================================================
 \section{Introduction}
 \label{sec:intro}
 
-Long-context language modeling is constrained by the memory and compute costs of \textit{softmax attention}~\citep{vaswani2017attention}. While softmax attention provides exact retrieval over all past tokens, its KV cache grows linearly with sequence length and its prefill compute scales quadratically. As modern workloads expand toward long chains-of-thought and multi-turn tool use, linear KV growth becomes a primary bottleneck.
+Long-context language modeling is constrained by the memory and compute costs of \textit{softmax attention}~\citep{vaswani2017attention}. While softmax attention provides exact retrieval over all past tokens, its key-value (KV) cache grows linearly with sequence length and its prefill compute scales quadratically. As modern workloads expand toward long chains-of-thought and multi-turn tool use, linear KV growth becomes a primary bottleneck.
 
 This has motivated \textit{linear attention}~\citep{katharopoulos2020transformers,yang2024gated,sieberling2026triadic}, which summarizes past context into a fixed-size recurrent state $S$ with constant decode time and memory. Although linear attention asymptotically dominates softmax attention in memory efficiency, it faces an inherent dilemma: its memory savings matter most at long contexts, which is precisely where fixed-state recall degrades. Hybrid architectures mitigate this trade-off by modifying softmax attention patterns~\citep{xiao2024efficient,tri24transformers,xiao2025duoattention,muennighoff2026prefix}, alternating linear and softmax layers~\citep{merrill2026olmo}, or searching over heterogeneous layers~\citep{deng2025neural}. However, these architectures fix the balance between exact and compressed memory statically rather than allowing tokens to move from exact KV storage into compressed state as a sequence unfolds.
 
@@ -149,7 +149,7 @@ Consider a multi-turn agentic conversation where each turn requires extended rea
 \node[anchor=west, inner sep=0pt] at (10.72,0.22) {linear state};
 \end{scope}
 \end{tikzpicture}
-\caption{\textbf{Lock-In Lock-Out (LILO) Attention across multiple turns.} At lock-out boundaries $\tau_1$ and $\tau_2$, a KV group folds its live cache into the fixed-size state $S$ via $f_\theta$ and frees its KV entries. At step $t$, older turns are read from $S_2$ while the active turn attends exactly over the live KV cache, returning memory to $|S|$ at each compaction.}
+\caption{\textbf{Lock-In Lock-Out (LILO) Attention across multiple turns.} \emph{Top:} During each turn, tokens stay in the live key-value (KV) cache (blue); when a turn ends at lock-out steps $\tau_1$ and $\tau_2$, a learned update $f_\theta$ compacts that span into the fixed-size recurrent state $S$ (orange) and frees its KV entries. At step $t$, attention reads older turns from $S_2$ via linear readout and the active turn from the live cache via exact softmax. \emph{Bottom:} Memory returns to $|S|$ at every compaction instead of growing linearly like full attention.}
 \label{fig:method}
 \end{figure}
 
@@ -159,35 +159,41 @@ In this report, we present Lock-In Lock-Out (LILO) Attention and evaluate its co
 \section{Lock-In Lock-Out Attention}
 \label{sec:method}
 
-Softmax attention provides exact recall at linear memory cost, whereas linear attention uses constant memory~\citep{sieberling2026triadic} with lossy recall. LILO combines both regimes over time within each KV group (Figure~\ref{fig:lilo-mechanism}).
+Softmax attention gives exact recall at linear memory cost; linear attention compresses history into a constant-size state~\citep{sieberling2026triadic} with lossy recall. LILO combines both regimes over time within each KV group (Figure~\ref{fig:lilo-mechanism}).
 
 \begin{figure}[t]
   \centering
   \includegraphics[width=\linewidth]{method_stagger.png}
-  \caption{\textbf{LILO lock-in/lock-out cycle and KV-group staggering.} \emph{(a)} While locked in, tokens enter the live KV cache alongside persistent attention sinks; at lock-out $\tau_1$, $f_\theta$ folds the window into $S$ and frees its KV entries. \emph{(b)} Synchronous lock-out resets both KV groups at the same step, whereas staggered lock-out offsets group 1 by $B/2$ tokens so at least one group always retains recent exact context.}
+  \caption{\textbf{Lock-in/lock-out cycle and KV-group staggering.} \emph{(a)} Within a KV group, new tokens accumulate in the live KV cache alongside persistent attention sinks until the window fills; at lock-out $\tau_1$, $f_\theta$ folds the window into the fixed-size state $S$ and frees its KV entries. \emph{(b)} Under synchronous lock-out, both KV groups empty at once, leaving no recent exact tokens beyond sinks; staggering offsets group 1 by $B/2$ tokens so at least one group always holds $B/2$ to $B$ recent exact tokens.}
   \label{fig:lilo-mechanism}
 \end{figure}
 
 \subsection{Dual-Path Readout and State Compaction}
 
-In each layer, every KV group maintains a fixed-size linear-attention state $S_t \in \mathbb{R}^{D \times M}$ (in \texttt{float32}) summarizing all spans compacted up to its most recent lock-out $\tau$, alongside a live KV cache $(K_{\mathrm{live}}, V_{\mathrm{live}})$ holding persistent attention sinks~\citep{xiao2024efficient} and the $w_t = t - \tau \le B$ tokens accumulated since $\tau$. Given hidden state $h_t^\ell$, the layer computes exact softmax attention (DA) over the live cache and linear-attention readout (LA) from $S_t$, fusing them through a learned mixing gate $\alpha_t(h_t^\ell) \in [0, 1]$ and an output gate $\sigma(W_g h_t^\ell)$:
+Each KV group processes a sequence in chunks of at most $B$ tokens: new tokens accumulate verbatim in a live KV cache $(K_{\mathrm{live}}, V_{\mathrm{live}})$ alongside persistent attention sinks~\citep{xiao2024efficient}, and once the live window fills, the group \textit{locks out} by compacting those cached tokens into a fixed-size \texttt{float32} state $S \in \mathbb{R}^{D \times M}$ (head dimension $D$, feature dimension $M$) and freeing their KV entries. At any step $t$, let $\tau$ be the step of the group's most recent lock-out ($\tau = 0$ before the first compaction). Context up to $\tau$ is summarized in $S_t$, while the $w_t = t - \tau \le B$ tokens since $\tau$ remain in the live KV cache, bounding per-group memory to $O(|S| + w_t)$ instead of $O(t)$ for full attention.
+
+\paragraph{Readout.}
+Given hidden state $h_t^\ell$, each query reads both memories: exact dense softmax attention (DA) over $(K_{\mathrm{live}}, V_{\mathrm{live}})$ and a linear-attention readout (LA) from $S_t$. A learned mixing gate $\alpha_t(h_t^\ell) \in [0, 1]$ blends the normalized linear readout with the exact output, and an output gate $\sigma(W_g h_t^\ell)$ scales the sum:
 \begin{align}
   o_t &= \tilde{\alpha}_t \, \mathrm{RMSNorm}\!\left(S_t \, \phi(q_t^{\mathrm{LA}})\right) + (1 - \tilde{\alpha}_t) \, \mathrm{Attn}\!\left(q_t^{\mathrm{DA}}, K_{\mathrm{live}}, V_{\mathrm{live}}\right), \\
   \tilde{o}_t &= o_t \odot \sigma(W_g h_t^\ell), \qquad \tilde{\alpha}_t = \mathbb{I}[\tau > 0] \cdot \alpha_t(h_t^\ell). \label{eq:fusion}
 \end{align}
-Prior to the first compaction ($\tau = 0$), the indicator mask clamps $\tilde{\alpha}_t = 0$, guaranteeing that LILO matches exact softmax attention before lock-out. At step $t$, each group stores $O(|S| + w_t)$ memory versus $O(t)$ for full attention.
+Before the first lock-out ($\tau = 0$), the indicator $\mathbb{I}[\tau > 0]$ zeros out the linear branch, so LILO reduces to standard softmax attention.
 
-When a group's live window reaches chunk size $B$, it \textit{locks out}: the cached window $(K, V)$ is folded into $S$ via a learned update $S_{\mathrm{new}} = f_\theta(S_{\mathrm{old}}, K, V)$ and the evicted KV entries are freed. We instantiate $f_\theta$ with a Gated DeltaNet (GDN) erase-and-write update~\placeholder{CITE: Gated DeltaNet (Yang et al., 2024)}:
+\paragraph{Compaction.}
+At each lock-out, a learned update $S_{\mathrm{new}} = f_\theta(S_{\mathrm{old}}, K, V)$ folds the $B$ cached keys and values into $S$ before they are evicted. We instantiate $f_\theta$ with the Gated DeltaNet (GDN) erase-and-write update~\citep{yang2025gated},
 \begin{equation}
   S \leftarrow g_i S, \qquad S \leftarrow S + \beta_i (v_i - S k_i) k_i^\top, \qquad i = 1, \dots, B,
 \end{equation}
-evaluated in closed form over each chunk. On the linear-attention branch, queries and keys pass through short depthwise causal convolutions (kernel size 4) and L2 normalization, while per-KV-head decay $g_i$ and write strength $\beta_i$ are predicted from the hidden state. On \texttt{Qwen2.5-0.5B}~\placeholder{CITE: Qwen2.5 Technical Report} (24 layers, 2 KV groups per layer, $D = M = 64$), the recurrent state occupies a constant 0.75\,MiB across all 24 layers regardless of sequence length.
+evaluated in closed form over the chunk. Here $g_i$ decays existing entries in $S$ and $\beta_i$ sets the write strength for each token; both are predicted per KV head from the hidden state, and LA queries and keys pass through kernel-4 depthwise causal convolutions and L2 normalization. On \texttt{Qwen2.5-0.5B}~\citep{qwen2024qwen25} (24 layers, 2 KV groups per layer, $D = M = 64$), $S$ occupies 0.75\,MiB across all 24 layers at any sequence length.
 
 \subsection{Staggered Lock-Out and Two-Stage Adaptation}
 
-Under synchronous lock-out, every KV group in a layer resets its live window at the same step $\tau = kB$, momentarily leaving the layer without recent exact KV entries (except sinks). We eliminate this periodic blind spot by \textit{staggering lock-out across KV groups} (Figure~\ref{fig:lilo-mechanism}b): for two KV groups, group 1 shifts its schedule by $B/2$ tokens relative to group 0. Staggering ensures that at least one group always retains $B/2$ to $B$ recent exact tokens and prevents all groups from hitting peak KV occupancy at the same step.
+\paragraph{Staggered lock-out.}
+If every KV group in a layer locks out on the same schedule (every $B$ tokens), all live windows empty at once. Immediately after a lock-out, the layer has no recent exact tokens left beyond attention sinks, and immediately before one, all groups hit peak cache size together. Staggering lock-outs across KV groups avoids both effects at no parameter cost (Figure~\ref{fig:lilo-mechanism}b): with two KV groups, group 1 shifts its lock-out schedule by $B/2$ tokens relative to group 0. Whenever one group clears its live window, the other still holds $B/2$ recent exact tokens, so the layer always keeps $B/2$ to $B$ recent tokens in exact KV storage and spreads peak occupancy across steps.
 
-To adapt a dense Transformer into LILO while preserving pretrained capabilities, we train in two phases. \textbf{Phase Ia} freezes the dense backbone and trains only the LILO compaction and gating modules using layer-local attention-output MSE against the dense teacher. \textbf{Phase Ib} unfreezes LoRA adapters on the attention projections alongside the LILO modules and trains end-to-end with equally weighted next-token NLL and relative attention-output MSE.
+\paragraph{Two-stage adaptation.}
+When converting a pretrained dense Transformer into LILO, the newly added compaction and gating modules start untrained, so training the full model end-to-end immediately would disturb pretrained weights. We therefore adapt the model in two phases. \textbf{Phase Ia} freezes the dense backbone and trains only the compaction and gating modules using layer-local attention-output mean squared error (MSE) against the dense teacher. Once the linear branch approximates the dense outputs, \textbf{Phase Ib} unfreezes low-rank adaptation (LoRA) adapters on the attention projections alongside the LILO modules and trains end-to-end with equally weighted next-token negative log-likelihood (NLL) and relative attention-output MSE.
 
 % ============================================================================
 \section{Experiments}
@@ -198,75 +204,89 @@ We evaluate LILO on associative recall under heavy key-value load, long-context 
 \subsection{Associative Recall on MQAR}
 \label{sec:exp-mqar}
 
-To test whether compacted states preserve fine-grained associations across eviction boundaries, we evaluate on Multi-Query Associative Recall (MQAR)~\placeholder{CITE: Zoology MQAR (Arora et al., 2023)}. Each sequence opens with a \texttt{BOS} sink followed by $P$ key-value pairs and then queries every key once at power-law-spaced gaps interleaved with noise tokens. We train a $\sim$50M-parameter Qwen2.5-architecture backbone (2 KV groups per layer) from scratch alongside parameter- and state-matched baselines: dense softmax attention, pure linear attention ($B = 1$), StreamingLLM~\citep{xiao2024efficient}, and sliding-window attention paired with a linear tail (SWA + linear tail). We then adapt LILO ($B = 128$, synchronous and staggered) on both the P64 / T512 and P128 / T1024 settings.
+When a KV group locks out and frees its live cache, older tokens survive only inside the fixed-size state $S$. We test whether LILO can still recover specific earlier associations after eviction using Multi-Query Associative Recall (MQAR)~\citep{arora2024zoology}.
+
+\paragraph{Setup.}
+Each MQAR sequence starts with a beginning-of-sequence (\texttt{BOS}) sink followed by $P$ key-value pairs, then queries every key once after power-law-spaced gaps filled with noise tokens so that earlier pairs are pushed across lock-out boundaries. We evaluate two difficulty levels: $P = 64$ pairs in $T = 512$ tokens and $P = 128$ pairs in $T = 1{,}024$ tokens. We train a $\sim$50M-parameter Qwen2.5-architecture backbone (2 KV groups per layer) from scratch alongside parameter- and state-matched baselines: dense softmax attention as an upper bound, pure linear attention (chunk size $B = 1$, compacting every token immediately), StreamingLLM~\citep{xiao2024efficient} (eviction without a recurrent state), and sliding-window attention (SWA) with a linear tail (SWA + linear tail). We then adapt LILO ($B = 128$, synchronous and staggered) on both settings, and evaluate same-checkpoint ablations that turn off either the compacted linear state (\nola{}) or the live dense window (\noda{}).
 
 \begin{table}[t]
 \centering
-\caption{\textbf{Multi-Query Associative Recall (MQAR) per-key retrieval accuracy (\%).} LILO ($B = 128$, synchronous and staggered) compared against same-checkpoint ablations (\nola{}, \noda{}), pure linear attention ($B = 1$), SWA + linear tail, StreamingLLM, and dense attention.}
+\caption{\textbf{Multi-Query Associative Recall (MQAR) per-key retrieval accuracy (\%).} Each setting places $P$ key-value pairs in a sequence of length $T$ and queries every key after noise gaps. We compare LILO (chunk size $B = 128$, synchronous and staggered) against same-checkpoint ablations disabling the linear state (\nola{}) or live dense window (\noda{}), pure linear attention ($B = 1$), sliding-window attention with a linear tail (SWA + lin.\ tail), StreamingLLM, and dense softmax attention. Both paths are required (\nola{} and \noda{} collapse), and staggering lifts accuracy on $P = 128, T = 1{,}024$ from 55.1\% to 79.2\%.}
 \label{tab:mqar}
 \footnotesize
 \setlength{\tabcolsep}{4pt}
 \resizebox{\linewidth}{!}{%
 \begin{tabular}{@{}llrrrrrrr@{}}
 \toprule
-\textbf{Model} & \textbf{Setting} & \textbf{LILO} & \textbf{\nola} & \textbf{\noda} & \textbf{Linear ($B{=}1$)} & \textbf{SWA + lin.\ tail} & \textbf{StreamingLLM} & \textbf{Dense} \\
+\textbf{Model} & \textbf{Setting ($P$ pairs, length $T$)} & \textbf{LILO} & \textbf{\nola} & \textbf{\noda} & \textbf{Linear ($B{=}1$)} & \textbf{SWA + lin.\ tail} & \textbf{StreamingLLM} & \textbf{Dense} \\
 \midrule
-LILO, $B=128$           & P64 / T512   & \textbf{98.1} & $<$0.1 & 0.2    & 56.6 & 76.2 & 36.5 & 99.6 \\
-LILO staggered, $B=128$ & P64 / T512   & \textbf{98.0} & 9.2    & 0.2    & $-$  & $-$  & 36.5 & 99.6 \\
+LILO, $B=128$           & $P{=}64,\; T{=}512$   & \textbf{98.1} & $<$0.1 & 0.2    & 56.6 & 76.2 & 36.5 & 99.6 \\
+LILO staggered, $B=128$ & $P{=}64,\; T{=}512$   & \textbf{98.0} & 9.2    & 0.2    & $-$  & $-$  & 36.5 & 99.6 \\
 \midrule
-LILO, $B=128$           & P128 / T1024 & \textbf{55.1} & $<$0.1 & $<$0.1 & 1.7  & 30.0 & 5.1  & 98.2 \\
-LILO staggered, $B=128$ & P128 / T1024 & \textbf{79.2} & 1.3    & $<$0.1 & $-$  & $-$  & 5.1  & 98.2 \\
+LILO, $B=128$           & $P{=}128,\; T{=}1024$ & \textbf{55.1} & $<$0.1 & $<$0.1 & 1.7  & 30.0 & 5.1  & 98.2 \\
+LILO staggered, $B=128$ & $P{=}128,\; T{=}1024$ & \textbf{79.2} & 0.6    & $<$0.1 & $-$  & $-$  & 5.1  & 98.2 \\
 \bottomrule
 \end{tabular}%
 }
 \end{table}
 
-Table~\ref{tab:mqar} shows that LILO nearly matches dense attention on P64 / T512 while substantially outperforming pure linear attention, StreamingLLM, and SWA + linear tail. Both attention paths are essential: disabling either the compacted state (\nola{}) or the live exact window (\noda{}) causes retrieval to collapse, confirming active cooperation between local exact memory and recurrent state. On the harder P128 / T1024 setting, where pure linear attention and StreamingLLM fail almost completely, synchronous LILO retains a wide margin over SWA + linear tail, and staggering lock-outs across KV groups lifts recall substantially by preventing simultaneous cache resets.
+\paragraph{Results (Table~\ref{tab:mqar}).}
+At $P = 64, T = 512$, LILO nearly matches dense attention (98.1\% synchronous and 98.0\% staggered vs.\ 99.6\% dense), while outperforming pure linear attention (56.6\%), StreamingLLM (36.5\%), and SWA + linear tail (76.2\%). Disabling either the compacted state (\nola{}) or the live exact window (\noda{}) causes retrieval to collapse, showing that LILO relies on both memories working together rather than either path alone. At the harder $P = 128, T = 1{,}024$ setting, pure linear attention (1.7\%) and StreamingLLM (5.1\%) fail almost completely; synchronous LILO retains 55.1\% (well above SWA + linear tail at 30.0\%), and staggering lock-outs across KV groups lifts accuracy to 79.2\% by preventing simultaneous cache resets.
 
 \subsection{Long-Context Language Modeling}
 \label{sec:exp-lm}
 
-We convert all 24 layers of pretrained \texttt{Qwen2.5-0.5B} into LILO across chunk sizes $B \in \{64, 128, 256\}$ (with 8 attention sinks) via continual pretraining on FineWeb-Edu~\placeholder{CITE: FineWeb-Edu} at sequence length $T = 1{,}024$. We track WikiText-2~\placeholder{CITE: WikiText-2} validation perplexity across training stages (scored from $t = B$) and evaluate length extrapolation up to 32K tokens against dense attention, StreamingLLM~\citep{xiao2024efficient} (8 sinks plus $B$ sliding tokens), and same-checkpoint \nola{}.
+Beyond synthetic associative recall, we test whether our two-stage adaptation transfers to a pretrained language model and remains stable well beyond its training length.
+
+\paragraph{Setup.}
+We convert all 24 layers of pretrained \texttt{Qwen2.5-0.5B} into LILO at chunk sizes $B \in \{64, 128, 256\}$ (with 8 persistent attention sinks) via continual pretraining on FineWeb-Edu~\citep{penedo2024fineweb} at sequence length $T = 1{,}024$. We track WikiText-2~\citep{merity2017pointer} validation perplexity after each training stage (scored from token $t = B$, after the first lock-out) and evaluate length extrapolation up to 32K tokens on 77 PG-19 test books (scored from $t = 256$, synchronous Phase~Ib final weights). We compare against three references: dense attention (full-KV upper bound), StreamingLLM~\citep{xiao2024efficient} (8 sinks plus $B$ sliding tokens with absolute RoPE, evicting older tokens without a recurrent state), and same-checkpoint \nola{} (removing $S$ to isolate its contribution).
 
 \begin{figure}[t]
   \centering
   \includegraphics[width=0.65\linewidth]{training_stages_ppl.png}\\[3pt]
   \includegraphics[width=0.92\linewidth]{long_context_ppl_32k.png}
-  \caption{\textbf{Long-context language modeling on \texttt{Qwen2.5-0.5B}.} \emph{Top:} Validation perplexity across training stages (scored from $t = B$) for $B \in \{64, 128, 256\}$. \emph{Bottom:} Perplexity scaling from 1K to 32K tokens comparing LILO against StreamingLLM, same-checkpoint \nola{}, and dense attention.}
+  \caption{\textbf{Long-context language modeling on continually pretrained \texttt{Qwen2.5-0.5B}.} \emph{Top:} WikiText-2 validation perplexity (scored from token $t = B$, after the first lock-out) across training stages for chunk sizes $B \in \{64, 128, 256\}$;each stage lowers perplexity, and separately training staggered Phase~Ia improves perplexity at zero parameter cost. \emph{Bottom:} Cumulative prefix perplexity from 1K to 32K tokens on 77 PG-19 test books ($32\times$ beyond the 1K training length); LILO stays stable, outperforms StreamingLLM at $B = 64$ and $B = 128$ (tracking closely at $B = 256$), and stays well below same-checkpoint \nola{}.}
   \label{fig:exp2-lm}
 \end{figure}
 
-As shown in Figure~\ref{fig:exp2-lm} (top), every stage of the training curriculum reduces perplexity across all chunk sizes. Staggering the lock-out schedule after Phase~Ia provides an immediate, parameter-free improvement, and Phase~Ib recovery narrows the remaining gap toward dense attention while staying well ahead of \nola{}. When extrapolating $32\times$ beyond the training length (Figure~\ref{fig:exp2-lm}, bottom), LILO remains stable rather than diverging and outperforms StreamingLLM across the full 1K to 32K range at both $B = 64$ and $B = 128$ (while tracking closely at $B = 256$). Because disabling $S$ causes perplexity to climb steeply across all window sizes, these curves confirm that the compacted state carries meaningful long-range context beyond the live cache.
+\paragraph{Training stages (Figure~\ref{fig:exp2-lm}, top).}
+Each stage lowers validation perplexity across all three chunk sizes. Staggering the lock-out schedule after Phase~Ia gives an immediate, parameter-free drop in perplexity, and Phase~Ib narrows the remaining gap to dense attention while staying well below \nola{}.
+
+\paragraph{Length extrapolation to 32K (Figure~\ref{fig:exp2-lm}, bottom).}
+When evaluated $32\times$ beyond its 1K training length, LILO remains stable rather than diverging and outperforms StreamingLLM across the full 1K to 32K range at $B = 64$ and $B = 128$, while tracking it closely at $B = 256$. Disabling $S$ (\nola{}) causes perplexity to climb steeply at every chunk size, showing that the compacted state retains useful long-range context beyond the live window.
 
 \subsection{Memory and Serving Efficiency}
 \label{sec:exp-memory}
 
-To isolate architectural memory scaling in realistic serving workloads, we benchmark five full-model implementations on a single A100 80GB GPU in explicit PyTorch: Dense Attention, LILO (no stagger), LILO (stagger), SWA (StreamingLLM), and a parameter- and state-matched GDN baseline (with both LILO schedules sharing identical $B = 64$ weights). We measure memory and latency across prompt lengths (1K to 32K tokens, batch 1, 128 outputs), decode lengths and batch sizes (1K prompt), and token-by-token physical cache storage over a 1,024-token stream.
+LILO bounds per-group cache size to $O(|S| + B)$ in theory, but real GPU serving memory also includes model weights and intermediate activations. We test how LILO's memory and latency behave in practice across long prompts, batched decoding, and token-by-token cache traces.
+
+\paragraph{Setup.}
+We benchmark five full-model implementations on a single A100 80GB GPU in explicit (unfused) PyTorch so that architectural memory scaling is measured under a common implementation: Dense Attention, LILO (no stagger), LILO (stagger), SWA (StreamingLLM), and a parameter- and state-matched GDN baseline. Both LILO schedules share identical chunk-size $B = 64$ weights, isolating the scheduling effect alone. We measure three regimes: prompt length from 1K to 32K tokens (batch 1, 128 outputs), decode length and batch size up to 32 (1K prompt), and token-by-token physical cache storage over 1,024 streamed tokens.
 
 \begin{figure}[t]
   \centering
   \includegraphics[width=\linewidth]{prompt_memory_latency.pdf}
-  \caption{\textbf{Memory and latency vs.\ prompt length (1K to 32K, batch 1, 128 outputs).} Unfused dense attention exhausts GPU memory (OOM) at 32K, whereas LILO keeps resident allocation flat and completes 32K within a bounded peak footprint.}
+  \caption{\textbf{Serving memory and latency vs.\ prompt length (1K to 32K tokens, batch 1, 128 outputs, unfused PyTorch on A100 80GB).} Unfused dense attention peaks at 36.784\,GiB at 16K and runs out of memory (OOM) at 32K, whereas both LILO schedules ($B = 64$) keep resident memory flat and complete 32K with bounded peak memory.}
   \label{fig:prompt-serving}
 \end{figure}
 
 \begin{figure}[t]
   \centering
   \includegraphics[width=\linewidth]{decode_throughput_memory.pdf}
-  \caption{\textbf{Decode throughput and peak memory vs.\ decode length and batch size (1K prompt).} LILO tracks GDN closely in peak memory as batch size scales to 32, staying well below dense attention and StreamingLLM, while un-fused Python execution lowers decode throughput.}
+  \caption{\textbf{Decode throughput and peak GPU memory vs.\ decode length and batch size (1K prompt, unfused PyTorch on A100 80GB).} As batch size scales to 32, LILO ($B = 64$) tracks Gated DeltaNet (GDN) closely in peak memory and stays well below dense attention and StreamingLLM, while unfused Python execution limits decode throughput.}
   \label{fig:decode-scaling}
 \end{figure}
 
 \begin{figure}[t]
   \centering
   \includegraphics[width=\linewidth]{token_memory.pdf}
-  \caption{\textbf{Physical cache storage and GPU memory vs.\ token index (first 1,024 tokens, batch 1).} Staggering KV groups smooths the sawtooth compaction cycle and lowers peak physical cache storage compared to synchronous lock-out.}
+  \caption{\textbf{Physical cache storage and GPU memory over 1,024 streamed tokens (batch 1, unfused PyTorch).} Dense KV storage grows linearly to 12.000\,MiB, whereas LILO ($B = 64$) follows a bounded sawtooth compaction cycle; staggering KV groups lowers peak physical cache storage by 15.2\% compared to synchronous lock-out (2.121 vs.\ 2.502\,MiB).}
   \label{fig:token-memory}
 \end{figure}
 
 \begin{table}[t]
 \centering
-\caption{\textbf{Serving memory and latency summary on A100 80GB (unfused PyTorch).} Peak physical cache over 1,024 streamed tokens alongside full-request serving at 16K and 32K prompts (128 outputs, batch 1).}
+\caption{\textbf{Serving memory and latency summary on A100 80GB (unfused PyTorch).} Peak physical cache storage over 1,024 streamed tokens alongside full-request resident memory, peak memory, and latency at 16K and 32K prompts (128 outputs, batch 1). Both LILO schedules use identical chunk-size $B = 64$ weights; dense attention runs out of memory (OOM) at 32K.}
 \label{tab:systems}
 \footnotesize
 \setlength{\tabcolsep}{6pt}
@@ -276,33 +296,44 @@ To isolate architectural memory scaling in realistic serving workloads, we bench
  & \textbf{(MiB)} & \textbf{(GiB)} & \textbf{(GiB)} & \textbf{(GiB)} & \textbf{(s)} \\
 \midrule
 Dense Attention    & 12.000 & 36.784 & OOM   & OOM   & OOM   \\
-LILO (no stagger)  & 2.502  & \textbf{1.674}  & 1.116 & \textbf{2.232} & 67.12 \\
-LILO (stagger)     & \textbf{2.121} (-15.2\%) & \textbf{1.674} & 1.116 & \textbf{2.232} & 124.2 \\
-SWA (StreamingLLM) & 0.844  & 1.488  & 0.930 & 2.046 & 11.45 \\
-GDN                & 0.803  & 1.518  & 0.921 & 2.037 & 129.4 \\
+LILO (no stagger)  & 2.502  & \textbf{1.674} & 1.115 & \textbf{2.232} & 66.80 \\
+LILO (stagger)     & \textbf{2.121} (-15.2\%) & \textbf{1.674} & 1.116 & 2.233 & 123.45 \\
+SWA (StreamingLLM) & 0.844  & 1.488  & 0.929 & 2.047 & 11.16 \\
+GDN                & 0.803  & 1.518  & 0.921 & 2.119 & 128.89 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Figures~\ref{fig:prompt-serving} to~\ref{fig:token-memory} and Table~\ref{tab:systems} verify LILO's bounded-memory behavior across all three regimes. Along the prompt-length axis (Figure~\ref{fig:prompt-serving}), unfused dense attention runs out of memory at 32K, whereas both LILO variants maintain flat resident allocation and complete 32K cleanly. Under batched decoding (Figure~\ref{fig:decode-scaling}), LILO scales far more gently in peak memory than both dense attention and StreamingLLM, closely matching pure GDN. Token-level instrumentation (Figure~\ref{fig:token-memory}) visualizes the sawtooth compaction cycle directly and shows that staggering KV groups lowers peak physical cache storage relative to synchronous lock-out. On latency, our un-fused PyTorch implementation remains slower than dense attention (and slower than fused FlashAttention~\placeholder{CITE: FlashAttention}, which also avoids dense OOM at 32K); translating LILO's memory savings into competitive wall-clock throughput requires fused Triton/CUDA compaction kernels.
+\paragraph{Long prompts and batched decoding (Figures~\ref{fig:prompt-serving}--\ref{fig:decode-scaling}, Table~\ref{tab:systems}).}
+As prompt length grows, unfused dense attention peaks at 36.784\,GiB at 16K tokens and runs out of memory (OOM) at 32K. Both LILO schedules instead keep resident memory flat at 1.116\,GiB and complete 32K at 2.232\,GiB peak, close to SWA and GDN (Figure~\ref{fig:prompt-serving}). Under batched decoding up to batch size 32, LILO's peak memory closely tracks pure GDN and stays well below dense attention and StreamingLLM (Figure~\ref{fig:decode-scaling}).
+
+\paragraph{Token-level cache trace (Figure~\ref{fig:token-memory}, Table~\ref{tab:systems}).}
+Over 1,024 streamed tokens, dense KV storage grows linearly to 12.000\,MiB, whereas LILO follows a bounded sawtooth cycle as live windows fill and compact. Staggering lock-outs across KV groups smooths this cycle and lowers peak physical cache storage by 15.2\% compared to synchronous lock-out (2.121 vs.\ 2.502\,MiB).
+
+\paragraph{Latency.}
+In unfused PyTorch, LILO is slower than dense attention and slower than fused FlashAttention~\citep{dao2022flashattention} (which also avoids dense OOM at 32K). Closing this wall-clock gap requires fused Triton or CUDA compaction kernels.
 
 % ============================================================================
 \section{Discussion and Future Work}
 \label{sec:discussion}
 
-Our results demonstrate that alternating exact softmax windows with learned Gated DeltaNet compaction achieves a compelling recall-memory balance: LILO nears dense accuracy on MQAR, surpasses StreamingLLM across 32K context at tighter budgets, and bounds GPU memory across long prompts and large batches. Staggering lock-out boundaries across KV groups further improves both model quality and physical cache smoothness at zero parameter cost.
+Eviction methods~\citep{xiao2024efficient} bound KV memory by discarding older tokens outright, while static hybrids~\citep{tri24transformers,xiao2025duoattention,deng2025neural,merrill2026olmo,muennighoff2026prefix} assign each layer or head to a fixed memory regime. LILO takes a temporal alternative: every KV group attends exactly over recent tokens and folds older spans into a fixed-size GDN state. Across our benchmarks, this design nears dense recall on MQAR, surpasses StreamingLLM across 32K context at tight window budgets, and keeps GPU memory bounded across long prompts and large batches. Staggering lock-outs across KV groups improves both retrieval quality and physical cache smoothness at zero parameter cost.
 
-Compared to eviction methods~\citep{xiao2024efficient} that discard older tokens outright, LILO retains compacted history inside a recurrent state; compared to static hybrids~\citep{tri24transformers,xiao2025duoattention,deng2025neural,merrill2026olmo,muennighoff2026prefix}, it allows every KV group to operate in both exact and compressed regimes over time. Important limitations remain. All models evaluated here rely on fixed periodic or staggered schedules rather than content-dependent lock-out triggers, continual-pretraining retrofits on \texttt{Qwen2.5-0.5B} still trail full dense perplexity, and our un-fused PyTorch prototype trails FlashAttention in wall-clock speed. In future work, we plan to generalize staggering across layers, write fused Triton/CUDA kernels for chunk compaction, and learn automatic lock-out switching through pretraining and reinforcement learning so models dynamically decide when attention should remain locked in.
+\paragraph{Limitations.}
+Three limitations remain in the current prototype. First, every evaluated model compacts on a fixed periodic or staggered schedule rather than deciding when to lock out from the input. Second, continual-pretraining retrofits on \texttt{Qwen2.5-0.5B} still trail full dense perplexity. Third, our unfused PyTorch implementation is slower than FlashAttention in wall-clock latency.
+
+\paragraph{Future work.}
+Our next steps address these gaps directly: writing fused Triton/CUDA kernels for chunk compaction to translate bounded memory into serving speedups, extending staggering across layers as well as KV groups, and learning content-dependent lock-out triggers through pretraining and reinforcement learning so models decide when to remain locked in.
 
 % ============================================================================
 \section{Code Availability, Demo, and Team Contributions}
 \label{sec:repro}
 
 \paragraph{Code availability and reproducibility.}
-Because we plan to continue developing LILO toward a conference submission, we keep the full research repository private during active work. To support accessibility, documentation, and usability for course grading, we share a public standalone GitHub Gist containing the self-contained LILO attention and GDN compaction module, a tutorial \texttt{README.md}, and a push-the-button script (\texttt{run\_repro.sh}) that runs mathematical equivalence checks and reproduces the synchronous versus staggered cache memory demo: \placeholder{LINK: Public GitHub Gist URL}.
+Because we plan to continue developing LILO toward a conference submission, we keep the full research repository private during active work. To support accessibility, documentation, and usability for course grading, we share a public standalone GitHub Gist containing the self-contained LILO attention and GDN compaction module, a tutorial \texttt{README.md}, and a push-the-button script (\texttt{run\_repro.sh}) that runs mathematical equivalence checks and reproduces the synchronous versus staggered cache memory demo: \url{https://gist.github.com/alansun17904/686288cc03bfa83f84987d51b3738624}.
 
 \paragraph{Demo.}
-We present a live interactive demonstration during the poster session alongside a recorded walkthrough video (\placeholder{LINK: Demo Video URL}), illustrating LILO's lock-in/lock-out cache sawtooth, staggered KV-group eviction, and memory scaling against dense attention and StreamingLLM.
+We present a live interactive demonstration during the poster session alongside a recorded walkthrough video (\href{https://gist.githubusercontent.com/alansun17904/686288cc03bfa83f84987d51b3738624/raw/lilo_demo.mp4}{demo video}), illustrating LILO's lock-in/lock-out cache sawtooth, staggered KV-group eviction, and memory scaling against dense attention and StreamingLLM.
 
 \paragraph{Team contributions.}
 \begin{itemize}
