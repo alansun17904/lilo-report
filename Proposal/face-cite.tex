@@ -1,0 +1,59 @@
+% Picture citations: numeric natbib citations of papers by a chosen author
+% show a small picture instead of the number.
+%
+% Usage, in the preamble after natbib (or the NeurIPS style) is loaded:
+%   \input{face-cite}
+%   \facecite{Surname}{figures/oliver}   % author surname as BibTeX prints it, image file
+%
+% Requires natbib in numeric mode and a natbib bibliography style
+% (plainnat, abbrvnat, unsrtnat), which records author surnames per entry.
+\usepackage{graphicx}
+\usepackage{etoolbox}
+
+\makeatletter
+% The picture itself. Protected, so natbib treats it as a non-number.
+\NewDocumentCommand{\faceicon}{m}{%
+  \raisebox{-0.5ex}{\includegraphics[height=2.3ex]{#1}}}
+
+\newif\ifface@hit
+\let\face@list\@empty
+\newcommand{\facecite}[2]{\g@addto@macro\face@list{\face@try{#1}{#2}}}
+
+% Does the author list of the entry just parsed contain surname #1?
+\def\face@try#1#2{%
+  \edef\face@x{\noexpand\in@{\unexpanded{#1}}%
+    {\unexpanded\expandafter{\face@a} \unexpanded\expandafter{\face@b}}}%
+  \face@x
+  \ifin@ \global\face@hittrue \gdef\NAT@num{\faceicon{#2}}\fi}
+
+% Hook into natbib's parser: #3 is the short author list, #4 the full one.
+\let\face@NAT@split\NAT@split
+\def\NAT@split#1#2#3#4#5@@{%
+  \face@NAT@split{#1}{#2}{#3}{#4}#5@@%
+  \global\face@hitfalse
+  \ifNAT@numbers
+    \expandafter\def\expandafter\face@a\expandafter{\@firstofone#3{}}%
+    \expandafter\def\expandafter\face@b\expandafter{\@firstofone#4{}}%
+    \face@list
+  \fi}
+
+% Drop the brackets when every key in a citation is shown as a picture.
+\def\face@prescan{%
+  \ifx\NAT@cite@list\@empty\else
+    \@tempswatrue
+    \@for\@citeb:=\NAT@cite@list\do{%
+      \edef\@citeb{\expandafter\@firstofone\@citeb\@empty}%
+      \@ifundefined{b@\@citeb\@extra@b@citeb}{\@tempswafalse}{%
+        \NAT@parse{\@citeb}\ifface@hit\else\@tempswafalse\fi}}%
+    \if@tempswa\NAT@parfalse\fi
+    \NAT@reset@parser
+  \fi}
+\patchcmd\NAT@citexnum{\NAT@reset@citea}{\NAT@reset@citea\face@prescan}{}%
+  {\PackageWarning{face-cite}{Could not patch natbib; brackets are kept}}
+
+% In the reference list, show the picture as the entry label, without brackets.
+\AtBeginDocument{%
+  \let\face@bibnumfmt\bibnumfmt
+  \def\bibnumfmt#1{\expandafter\face@label#1\@empty\@nil{#1}}}
+\def\face@label#1#2\@nil#3{\ifx\faceicon#1#3\else\face@bibnumfmt{#3}\fi}
+\makeatother

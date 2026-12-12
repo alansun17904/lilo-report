@@ -1,0 +1,328 @@
+\documentclass[10pt]{article}
+
+\usepackage{tgpagella}
+\usepackage{mathpazo}
+\usepackage{inconsolata}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{amsmath,amssymb,mathtools,mathabx,amsthm}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{titlesec}
+% ACL-style author--year citations: \citet{key} and \citep{key}.
+\usepackage[round,authoryear]{natbib}
+\setcitestyle{aysep={,},yysep={;},citesep={;}}
+\renewcommand{\cite}{\citep}
+\newcommand{\newcite}{\citet}
+\newcommand{\shortcite}{\citeyearpar}
+\newcommand{\citeposs}[1]{\citeauthor{#1}'s (\citeyear{#1})}
+% Load hyperref after natbib so citations and bibliography entries are clickable.
+\definecolor{darkblue}{rgb}{0,0,0.5}
+\usepackage[colorlinks=true,citecolor=darkblue,linkcolor=darkblue,urlcolor=darkblue]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+
+% Small helpers for developing ideas.
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\cS}{\mathcal{S}}
+\newcommand{\cclass}[1]{{\textsf{#1}}}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\note}[1]{\textcolor{blue}{[NOTE: #1]}}
+\newcommand{\train}{\text{train}}
+\newcommand{\test}{\text{test}}
+
+% Linear Algebra
+\newcommand{\I}{\mathbf{I}}
+\newcommand{\T}{\mathsf{T}}
+
+% Complexity Theory
+\newcommand{\cc}[1]{\mathsf{#1}}
+\newcommand{\DTIME}{\mathsf{DTIME}}
+\newcommand{\SPACE}{\mathsf{SPACE}}
+
+% Minimal theorem environments.
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+
+\usetikzlibrary{arrows.meta,positioning}
+\definecolor{ink}{HTML}{243447}
+\definecolor{bluefill}{HTML}{EAF2FC}
+\definecolor{greenfill}{HTML}{EAF5F0}
+\definecolor{purpleink}{HTML}{6E4790}
+\tikzset{
+  box/.style={draw=ink!25,fill=bluefill,rounded corners=4pt,
+    text width=3.4cm,minimum height=.85cm,align=center,
+    inner sep=5pt,font=\small,text=ink},
+  flow/.style={-{Stealth[length=1.8mm]},draw=ink!70,line width=.7pt},
+  lab/.style={font=\small,text=ink,align=center}
+}
+% \titlespacing*{\section}{0pt}{7pt}{3pt}
+% \titlespacing*{\subsection}{0pt}{4pt}{2pt}
+% \titleformat{\section}{\normalsize\bfseries}{\thesection}{.6em}{}
+% \titleformat{\subsection}{\small\bfseries}{\thesubsection}{.6em}{}
+% \setlength{\parindent}{0pt}
+% \setlength{\parskip}{4pt}
+% \setlength{\abovedisplayskip}{5pt}
+% \setlength{\belowdisplayskip}{5pt}
+% \setlist{leftmargin=*,topsep=2pt,itemsep=1pt,parsep=0pt}
+% \setlength{\emergencystretch}{2em}
+
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+% Reference Shortcuts
+\newcommand{\exref}[1]{Example~\ref{#1}}
+\newcommand{\defref}[1]{Definition~\ref{#1}}
+\newcommand{\secref}[1]{Section~\ref{#1}}
+
+\title{TinyML Project Proposal}
+\author{Grace \and Susan \and Terry \and Alan}
+\date{}
+
+% don't touch my beautiful latex template pls
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Write your abstract here.
+\end{abstract}
+
+\section{Lock-In Lock-Out Attention}
+
+\section{Motivation}
+Adapt attention to the prompt and generated tokens by learning when to
+switch KV groups from dense to linear attention. Dense KV memory grows
+with context length; a recurrent linear state has fixed size for fixed
+model dimensions. The goal is a quality--cost tradeoff.
+We first study ordinary multi-head attention (MHA), where each KV group
+corresponds to one attention head, and defer GQA to a later experiment.
+
+\section{Related Literature}
+Linear Transformers provide recurrent linear attention~\cite{linear};
+LoLCATs studies converting pretrained softmax attention to linear
+attention through attention-output regression~\cite{lolcats};
+DuoAttention assigns full or bounded streaming caches to different
+heads~\cite{duo}. We study input-conditioned, irreversible switching times.
+
+
+\section{Motivation}
+Learn when to switch KV groups from dense softmax to recurrent linear
+attention based on the current prefix. Dense KV memory grows with
+context length; a recurrent linear state has fixed size for fixed
+model dimensions. The goal is a quality--cost tradeoff.
+We use Qwen2.5-0.5B, whose grouped-query attention (GQA) requires
+switching all query heads sharing a KV group together.
+
+For layer $i$, KV group $j$, and activations $A_{\le t}$ available at
+decoding step $t$ (including the prompt), a controller outputs the
+switching probability
+\[
+  p_{i,j,t}=C_\theta(i,j,A_{\le t})\in[0,1],
+\]
+for a group still using dense attention. In the initial MHA experiment,
+each group switches independently and remains active through its linear
+path. Construct a linear state from the entire retained prefix, including
+the prompt, before discarding that group's dense KV cache.
+Switching is irreversible; other groups can remain dense.
+
+\begin{center}
+\begin{tikzpicture}[y=.88cm]
+  \node[box] (a) at (2.2,3.1)
+    {Available activations\\$A_{\le t}$};
+  \node[box] (c) at (7.2,3.1)
+    {Controller $C_\theta$\\layer $i$, KV group $j$};
+  \node[box,fill=greenfill] (d) at (12.2,3.1)
+    {Keep dense\\or commit to linear};
+  \draw[flow] (a) -- (c);
+  \draw[flow] (c) -- node[above,font=\small] {$p_{i,j,t}$} (d);
+  \node[lab,font=\scriptsize] at (7.6,2.12)
+    {Example online decisions for two KV groups in one layer};
+  \node[lab,anchor=east] at (1.15,1.25) {Group 1};
+  \node[lab,anchor=east] at (1.15,.2) {Group 2};
+  \fill[bluefill] (1.5,1) rectangle (5.5,1.5);
+  \fill[greenfill] (5.5,1) rectangle (14.5,1.5);
+  \fill[bluefill] (1.5,-.05) rectangle (10.5,.45);
+  \fill[greenfill] (10.5,-.05) rectangle (14.5,.45);
+  \node[lab] at (3.5,1.25) {Dense KV};
+  \node[lab] at (10,1.25) {Linear state};
+  \node[lab] at (6,.2) {Dense KV};
+  \node[lab] at (12.5,.2) {Linear state};
+  \draw[purpleink,line width=.9pt] (5.5,.88) -- (5.5,1.65);
+  \draw[purpleink,line width=.9pt] (10.5,-.17) -- (10.5,.6);
+  \node[font=\scriptsize,text=purpleink,anchor=north] at (5.5,.82)
+    {switch at $k_{i,1}$};
+  \node[font=\scriptsize,text=purpleink,anchor=north] at (10.5,-.23)
+    {switch at $k_{i,2}$};
+  \draw[flow] (1.5,-.8) -- (14.7,-.8);
+  \node[lab,anchor=north] at (1.5,-.84) {$0$};
+  \node[lab,anchor=north] at (14.5,-.84) {$T$};
+  \node[lab,font=\scriptsize,anchor=south] at (7.9,-.73)
+    {Generated tokens};
+\end{tikzpicture}
+\end{center}
+\vspace{-7pt}
+
+\textbf{Random features and compaction.}
+For query $q$ and cached keys $k_s$, define
+\[
+  x=\frac{q}{d_k^{1/4}},
+  \qquad y_s=\frac{k_s}{d_k^{1/4}}.
+\]
+Sample and freeze
+$\omega_1,\ldots,\omega_m\overset{\mathrm{iid}}{\sim}\mathcal N(0,I_{d_k})$,
+and define the positive random features (From Performer)
+\[
+  \phi(u)_\ell
+  =\frac{1}{\sqrt m}
+    e^{\omega_\ell^\T u-\|u\|^2/2},
+  \qquad \ell=1,\ldots,m.
+\]
+Then $e^{x^\T y}\approx\phi(x)^\T\phi(y)$.
+At switching, compact the entire cached prefix, including the prompt:
+\[
+  S=\sum_s v_s\phi(y_s)^\T,
+  \qquad z=\sum_s\phi(y_s).
+\]
+All query heads in the KV group share this state and compute
+\[
+  \widehat o(q)=\frac{S\phi(x)}{\phi(x)^\T z+\varepsilon}.
+\]
+Discard the dense KV cache and update these sums as new tokens arrive.
+This fixed-feature conversion requires no distillation; optional
+distillation can improve agreement with dense attention.
+
+\textbf{Optional regression supervision.}
+Use a small MLP with positive outputs to construct and read the
+compressed state:
+\[
+  K \xrightarrow{\mathrm{MLP+softplus}} F,
+  \qquad
+  q \xrightarrow{\mathrm{MLP+softplus}} f,
+\]
+\[
+  S=V^\T F,\qquad z=F^\T\mathbf{1},
+  \qquad
+  o^{\mathrm{linear}}=\frac{Sf}{f^\T z+\varepsilon}.
+\]
+Freeze the pretrained model and train the MLP using
+\[
+  \mathcal L_{\mathrm{reg}}
+  =
+  \E\left[
+    \left\|o^{\mathrm{linear}}
+    -\operatorname{stopgrad}(o^{\mathrm{dense}})\right\|_2^2
+  \right].
+\]
+Then freeze the MLP before controller RL.
+
+\textbf{RL objective and data.}
+Train the switching controller on the WikiText-2 (raw) training split or Alpaca-Cleaned ~\cite{alpaca},
+keeping the pretrained model and feature maps frozen. Use a shared MLP conditioned on the current layer hidden state and
+layer/group embeddings. Use prompts of
+$P\in\{128,512,1024\}$ tokens and reference continuations of
+$T\in\{64,256,512\}$ tokens. Start with longer continuations, then
+introduce shorter ones while retaining a mixture of lengths.
+Fix $T$ within each episode.
+
+During RL, teacher-force the reference tokens and define
+$\mathrm{TaskAccuracy}$ as next-token prediction accuracy over the
+continuation. The controller observes only the available prefix.
+
+For $N$ groups, let $k_{i,j}$ count continuation steps before switching
+($k_{i,j}=T$ if never). Maximize expected reward:
+\[
+  R=\alpha\,\mathrm{TaskAccuracy}
+    +(1-\alpha)\frac{1}{N}\sum_{i,j}
+       \left(1-\frac{k_{i,j}}{T}\right),
+  \qquad \alpha\in[0,1].
+\]
+The timing benefit is $1$ for immediate switching and $0$ for never
+switching; it is a savings proxy. Use uniform group weighting without
+an extra order penalty; accuracy measures the joint effect of switches.
+
+Tune $\alpha$ on validation data. On held-out test data, report
+next-token accuracy, perplexity, memory, and latency by prompt and
+continuation length. Use MQAR-style recall only as an additional
+retrieval evaluation.
+
+
+
+
+
+
+\subsection{First preflight}
+\textbf{Potential model.}
+\href{https://huggingface.co/Qwen/Qwen2.5-0.5B}
+{QWEN2.5-0.5B}.
+
+\textbf{Benchmarks.}
+Use an \emph{MQAR-style autoregressive recall task}~\cite{mqar}: provide
+random key--value mappings and query keys in the prompt, then generate
+the corresponding values and score per-value exact match.
+Proposed prompt lengths: 128, 512, and 1,024 tokens, with 64 generated
+tokens. RULER Benchmark can be used \href{https://github.com/NVIDIA/RULER}. This adapts MQAR rather than reproducing its published protocol.
+Also report perplexity on
+\href{https://huggingface.co/datasets/Salesforce/wikitext}
+{WikiText-2 (raw)}, using its held-out test split.
+
+\textbf{Protocol.}
+Establish dense recall competence and a usable linear path before RL.
+Separate regression/controller-training, validation, and test examples;
+sweep $\alpha$. Compare dense, linear, and fixed-switch baselines on
+accuracy, perplexity, peak memory, and latency, including
+controller/conversion overhead, at matched lengths.
+\emph{Open: state conversion and controller sharing. No experiments run.}
+
+\textbf{Baselines.}
+
+\paragraph{Distil Only}
+\paragraph{On-the-flight switching}
+\paragraph{Compaction}
+\textbf{Later extension.}
+After the MHA experiments, consider GQA: all query heads sharing a KV
+group must switch together to release that group's dense cache.
+
+\begingroup
+\footnotesize
+\setlength{\parskip}{0pt}
+\begin{thebibliography}{4}
+\setlength{\itemsep}{0pt}
+\bibitem[Katharopoulos et~al.(2020)]{linear}
+A. Katharopoulos et al. \emph{Transformers are RNNs}. 2020.
+\url{https://arxiv.org/abs/2006.16236}.
+\bibitem[Zhang et~al.(2024)]{lolcats}
+M. Zhang et al. \emph{LoLCATs}. 2024.
+\url{https://arxiv.org/abs/2410.10254}.
+\bibitem[Xiao et~al.(2024)]{duo}
+G. Xiao et al. \emph{DuoAttention}. 2024.
+\url{https://arxiv.org/abs/2410.10819}.
+\bibitem[Arora et~al.(2024)]{mqar}
+S. Arora et al. \emph{Zoology (MQAR)}. 2024.
+\url{https://arxiv.org/abs/2312.04927}.
+\bibitem[Taori et~al.(2023)]{alpaca}
+R. Taori et al. \emph{Stanford Alpaca: An Instruction-following LLaMA Model}. 2023.
+\url{https://github.com/tatsu-lab/stanford_alpaca}.
+\end{thebibliography}
+\endgroup
+
+\section{Architecture-Space Programming}
+
+
+
+\section{Pruning A Multi-Agent Communication Graph}
+
+\end{document}

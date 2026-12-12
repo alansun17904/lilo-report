@@ -1,0 +1,589 @@
+\documentclass{article}
+
+% if you need to pass options to natbib, use, e.g.:
+%     \PassOptionsToPackage{numbers, compress}{natbib}
+% before loading neurips_2026
+
+% The authors should use one of these tracks.
+% Before accepting by the NeurIPS conference, select one of the options below.
+% 0. "default" for submission
+\PassOptionsToPackage{numbers,sort&compress}{natbib}
+\usepackage[preprint]{neurips_2026}
+% the "default" option is equal to the "main" option, which is used for the Main Track with double-blind reviewing.
+% 1. "main" option is used for the Main Track
+%  \usepackage[main]{neurips_2026}
+% 2. "position" option is used for the Position Paper Track
+%  \usepackage[position]{neurips_2026}
+% 3. "eandd" option is used for the Evaluations & Datasets Track
+ % \usepackage[eandd]{neurips_2026}
+% 4. "creativeai" option is used for the Creative AI Track
+%  \usepackage[creativeai]{neurips_2026}
+% 5. "sglblindworkshop" option is used for the Workshop with single-blind reviewing
+ % \usepackage[sglblindworkshop]{neurips_2026}
+% 6. "dblblindworkshop" option is used for the Workshop with double-blind reviewing
+%  \usepackage[dblblindworkshop]{neurips_2026}
+% 7. "education" option is used for the Education Track
+%  \usepackage[education]{neurips_2026}
+
+
+% After being accepted, the authors should add "final" behind the track to compile a camera-ready version.
+% 1. Main Track
+ % \usepackage[main, final]{neurips_2026}
+% 2. Position Paper Track
+%  \usepackage[position, final]{neurips_2026}
+% 3. Evaluations & Datasets Track
+ % \usepackage[eandd, final]{neurips_2026}
+% 4. Creative AI Track
+%  \usepackage[creativeai, final]{neurips_2026}
+% 5. Workshop with single-blind reviewing
+%  \usepackage[sglblindworkshop, final]{neurips_2026}
+% 6. Workshop with double-blind reviewing
+%  \usepackage[dblblindworkshop, final]{neurips_2026}
+% Note. For the workshop paper template, both \title{} and \workshoptitle{} are required, with the former indicating the paper title shown in the title and the latter indicating the workshop title displayed in the footnote.
+% For workshops (5., 6.), the authors should add the name of the workshop, "\workshoptitle" command is used to set the workshop title.
+% \workshoptitle{WORKSHOP TITLE}
+% 7. Education Track
+% \usepackage[education, final]{neurips_2026}
+
+% "preprint" option is used for arXiv or other preprint submissions
+ % \usepackage[preprint]{neurips_2026}
+
+% to avoid loading the natbib package, add option nonatbib:
+%    \usepackage[nonatbib]{neurips_2026}
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,decorations.pathreplacing}
+
+\definecolor{exact}{HTML}{3B6FB6} % exact / softmax path
+\definecolor{state}{HTML}{D9822B} % compressed / linear path
+\definecolor{ink}{HTML}{222222}
+\definecolor{mute}{HTML}{8A8A8A}
+
+\usepackage[T1]{fontenc}
+\usepackage[varqu,scaled=0.95]{inconsolata} % optional: monospace font for the tokens
+\usepackage{xcolor}
+\usepackage{soul}
+\usepackage[most]{tcolorbox}
+
+% ---- boxed tokens: \tok{Okay}, \tok{.\bs n\bs n} ----
+\newtcbox{\tokbox}{
+  enhanced, on line, fontupper=\ttfamily,
+  colback=white, colframe=black!75,
+  shadow={0.6pt}{-0.6pt}{0pt}{black!45}, % hard drop shadow, down and to the right
+  boxrule=0.4pt, arc=1.2pt,
+  boxsep=0pt, left=1.5pt, right=1.5pt, top=1pt, bottom=1pt,
+}
+\NewDocumentCommand{\tok}{m}{\tokbox{\vphantom{Ag}#1}}
+\newcommand{\bs}{\textbackslash}
+
+% ---- pastel highlights ----
+\definecolor{hlpurple}{HTML}{E9E3FA}
+\definecolor{hlyellow}{HTML}{FDF1D3}
+\definecolor{hlblue}{HTML}{DDEAFB}
+\definecolor{hlpink}{HTML}{FBDDE0}
+\definecolor{hlgreen}{HTML}{DDF3E1}
+\DeclareRobustCommand{\hlc}[2]{{\sethlcolor{#1}\hl{#2}}}
+\newcommand{\hlpurple}[1]{\hlc{hlpurple}{#1}}
+\newcommand{\hlyellow}[1]{\hlc{hlyellow}{#1}}
+\newcommand{\hlblue}[1]{\hlc{hlblue}{#1}}
+\newcommand{\hlpink}[1]{\hlc{hlpink}{#1}}
+\newcommand{\hlgreen}[1]{\hlc{hlgreen}{#1}}
+
+% Let these commands sit inside a highlight as single unbreakable units.
+\soulregister\tok7
+\soulregister\ref7
+\soulregister\cite7
+
+
+
+
+
+\title{Are You Locked In? \\ Learning When Attention Should Try}
+
+
+\author{%
+  Alan Sun \And Taehan Kim \And Susan Wang \And Grace Kim
+}
+
+
+
+\begin{document}
+
+
+\maketitle
+
+
+\begin{abstract}
+How long should a language model keep exact context in its key-value (KV) cache? During a long reasoning turn, the model may need to revisit tool outputs, check earlier deductions, and keep track of several details at once. Once the turn ends, much of this context may no longer need to be retained exactly and can instead be compressed to make room for the next turn. Here, we introduce Lock-In Lock-Out (LILO) Attention, which learns when to retain tokens for exact softmax attention and when to compact them into a fixed-size linear-attention state. While \textit{locked in}, the model maintains a live KV cache for exact attention over recent tokens, while accessing older context through the compressed state. When it \textit{locks out}, a learned update rule incorporates the cached tokens into the state and frees their KV entries. Unlike existing hybrid attention mechanisms that use fixed combinations of softmax and linear attention, LILO learns both when and how to compress context, allowing the model to adapt its memory usage to the evolving sequence. Our goal is to preserve the recall benefits of softmax attention while reducing the memory costs of long-context language modeling.
+% how long to keep recent tokens available for exact softmax attention before compacting them into a fixed-size linear-attention state.
+\end{abstract}
+
+
+\section{Motivation}
+Long-context language modeling is difficult because current Transformer architectures use \textit{softmax attention}. Softmax attention yields (a) memory complexity grows that linearly and (b) compute complexity that grows quadratically as a function of time~\citep{vaswani2017attention}. Since many modern use cases require long, million-token chains-of-thought, these asymptotics can become unmanageable. This has motivated significant development in \textit{linear attention}~\citep{katharopoulos2020transformers,yang2024gated,sieberling2026triadic}. Linear attention typically compacts the context into a fixed-size state. During decode-time, reading and updating the state uses constant time. Thus, from an efficiency stand point, linear attention strictly dominates softmax attention. However, linear attention faces an interesting dilemma: its memory savings only become notable at long context lengths, yet this is precisely the regime its performance degrades. 
+
+This trade-off motivates hybrid architectures that seek to take the best of both worlds: by either augmenting the attention pattern of softmax attention~\cite{xiao2024efficient, tri24transformers, xiao2025duoattention, muennighoff2026prefix}, alternating linear and softmax attention across layers~\cite{merrill2026olmo}, or developing heterogeneous layers~\cite{deng2025neural}. However, these architectures (and the level of hybridity) are fixed as a function of the context and the decoded tokens. 
+
+In this project, we seek to develop context-and-decode aware attention mechanisms. Specifically, an attention mechanism that can alternate between linear and softmax attention at test-time. We give a practical example below where this approach could be helpful. 
+
+\paragraph{Example 1. Multi-turn reasoning with ultra-long context.}
+Say we have a multi-turn conversation with a user where each turn requires a substantial amount of chain-of-thought reasoning. Within a single turn, the model may need to keep track of many things at once, including outputs from tool calls, intermediate deductions, and earlier steps it may need to backtrack to. Once the turn ends, the model can compact the reasoning trace into a fixed-size linear-attention state \(S\) and keep only the user's prompt and its answer in the KV cache. Our dynamic memory can accommodate this storage schedule, as illustrated in Figure~1.
+
+Say we deploy the model as an agent in this conversation. When a new instruction comes in, the agent may need to attend to the exact wording of the user's prompt to decide which tool to call and what arguments to pass. Once the call returns, the agent can refer back to the prompt to check whether the result answers the user's request. When that task is complete and the next instruction comes in, the agent can compress the previous tool calls and their outputs into \(S\), freeing memory for the next round of tool use.
+
+% \begin{figure}[t]
+% \centering
+% \begin{tikzpicture}[
+%   x=1cm, y=1cm, font=\footnotesize, text=ink,
+%   >={Stealth[length=4pt,width=3.5pt]},
+%   line cap=round, line join=round,
+%   blk/.style={minimum height=0.45cm, inner sep=0pt, font=\scriptsize, rounded corners=0.8pt},
+%   live/.style={blk, draw=exact, fill=exact!22, line width=0.5pt},
+%   gone/.style={blk, draw=mute, fill=white, densely dashed, line width=0.4pt, text=mute},
+%   span/.style={<->, draw=mute, line width=0.4pt, >={Stealth[length=3pt,width=2.6pt]}},
+%   ttl/.style={anchor=west, inner sep=0pt, font=\footnotesize\bfseries},
+% ]
+
+% % ============================ (a) multi-turn reasoning ============================
+% \begin{scope}[yshift=4.2cm]
+%   \node[ttl] at (0,3.52) {(a) Multi-turn reasoning};
+
+%   % legend (shared by both panels)
+%   \node[live, minimum width=0.44cm, minimum height=0.3cm] at (5.42,3.52) {};
+%   \node[anchor=west, inner sep=0pt] at (5.75,3.52) {exact KV cache};
+%   \node[gone, minimum width=0.44cm, minimum height=0.3cm] at (8.42,3.52) {};
+%   \node[anchor=west, inner sep=0pt] at (8.75,3.52) {compacted into state};
+
+%   % lock-out boundaries
+%   \foreach \x in {4.2, 8.4} {
+%     \draw[mute, dashed, line width=0.4pt] (\x,0) -- (\x,2.92);
+%     \node[anchor=south, inner sep=1pt] at (\x,2.94) {lock out};
+%   }
+
+%   % context strip: reasoning is compacted at the end of each turn
+%   \foreach \a/\b/\s/\l in {
+%       0/0.9/live/prompt,   0.9/3.3/gone/reasoning, 3.3/4.2/live/answer,
+%       4.2/5.1/live/prompt, 5.1/7.5/gone/reasoning, 7.5/8.4/live/answer,
+%       8.4/9.3/live/prompt, 9.3/10.8/live/reasoning}
+%     \node[\s, minimum width={(\b-\a-0.06)*1cm}] at ({(\a+\b)/2},2.275) {\l};
+
+%   \foreach \a/\b/\l in {0.06/4.14/turn 1, 4.26/8.34/turn 2, 8.46/10.74/turn 3}
+%     \draw[span] (\a,2.72) -- node[fill=white, inner sep=1.5pt, text=mute] {\l} (\b,2.72);
+
+%   % memory
+%   \fill[exact!9] (4.2,0.588) -- (10.8,1.512) -- (10.8,0.940) -- (8.4,0.604) -- (8.4,0.940) -- (4.2,0.352) -- cycle;
+%   \draw[mute, dashed, line width=0.8pt] (0,0) -- (10.8,1.512) node[right, text=ink, inner sep=2pt] {full attention};
+%   \draw[exact, line width=1pt] (0,0) -- (4.2,0.588) -- (4.2,0.352) -- (8.4,0.940) -- (8.4,0.604) -- (10.8,0.940)
+%     node[right, text=exact, inner sep=2pt] {ours};
+
+%   \draw[->, line width=0.5pt] (0,0) -- (11.45,0) node[right, inner sep=2pt] {tokens};
+%   \draw[->, line width=0.5pt] (0,0) -- (0,1.75);
+%   \node[rotate=90, anchor=south, inner sep=1pt] at (-0.2,0.82) {memory};
+%   \foreach \x/\l in {4.2/\tau_1, 8.4/\tau_2, 10.8/t} {
+%     \draw[line width=0.5pt] (\x,0) -- (\x,-0.06);
+%     \node[anchor=north, inner sep=1.5pt] at (\x,-0.07) {$\l$};
+%   }
+% \end{scope}
+
+% % ============================== (b) agentic tool use ==============================
+% \begin{scope}
+%   \node[ttl] at (0,3.52) {(b) Agentic tool use};
+
+%   % lock-out boundaries
+%   \foreach \x in {3.4, 8.0} {
+%     \draw[mute, dashed, line width=0.4pt] (\x,0) -- (\x,2.92);
+%     \node[anchor=south, inner sep=1pt] at (\x,2.94) {lock out};
+%   }
+
+%   % context strip: each finished task is compacted as a whole
+%   \foreach \a/\b/\s/\l in {
+%       0/0.9/gone/prompt,   0.9/1.8/gone/call,   1.8/3.4/gone/result,
+%       3.4/4.3/gone/prompt, 4.3/5.2/gone/call,   5.2/8.0/gone/result,
+%       8.0/8.9/live/prompt, 8.9/9.8/live/call,   9.8/10.8/live/result}
+%     \node[\s, minimum width={(\b-\a-0.06)*1cm}] at ({(\a+\b)/2},2.275) {\l};
+
+%   \foreach \a/\b/\l in {0.06/3.34/task 1, 3.46/7.94/task 2, 8.06/10.74/task 3}
+%     \draw[span] (\a,2.72) -- node[fill=white, inner sep=1.5pt, text=mute] {\l} (\b,2.72);
+
+%   % memory
+%   \fill[exact!9] (3.4,0.476) -- (10.8,1.512) -- (10.8,0.492) -- (8.0,0.100) -- (8.0,0.744) -- (3.4,0.100) -- cycle;
+%   \draw[state, densely dotted, line width=0.6pt] (0,0.1) -- (10.8,0.1);
+%   \draw[mute, dashed, line width=0.8pt] (0,0) -- (10.8,1.512) node[right, text=ink, inner sep=2pt] {full attention};
+%   \draw[exact, line width=1pt] (0,0) -- (3.4,0.476) -- (3.4,0.100) -- (8.0,0.744) -- (8.0,0.100) -- (10.8,0.492)
+%     node[right, text=exact, inner sep=2pt] {ours};
+
+%   \draw[->, line width=0.5pt] (0,0) -- (11.45,0) node[right, inner sep=2pt] {tokens};
+%   \draw[->, line width=0.5pt] (0,0) -- (0,1.75);
+%   \node[rotate=90, anchor=south, inner sep=1pt] at (-0.52,0.82) {memory};
+%   \draw[line width=0.5pt] (0,0.1) -- (-0.06,0.1) node[left, inner sep=1.5pt] {$|S|$};
+%   \foreach \x/\l in {3.4/\tau_1, 8.0/\tau_2, 10.8/t} {
+%     \draw[line width=0.5pt] (\x,0) -- (\x,-0.06);
+%     \node[anchor=north, inner sep=1.5pt] at (\x,-0.07) {$\l$};
+%   }
+% \end{scope}
+
+% \end{tikzpicture}
+% \caption{\textbf{Two workloads with a natural lock-in/lock-out schedule.}
+% \emph{(a)} In multi-turn reasoning, the chain of thought is needed exactly
+% only within its own turn; at the end of the turn it is compacted, while the
+% prompt and answer stay in the cache.
+% \emph{(b)} In agentic tool use, each task is attended to exactly while it is
+% active and compacted as a whole once the next task arrives. In both cases
+% memory stays below that of full attention (shaded gap).}
+% \label{fig:usecases}
+% \end{figure}
+
+
+\begin{figure}[t]\label{fig:dig}
+\centering
+\begin{tikzpicture}[
+  x=1cm, y=1cm, font=\footnotesize, text=ink,
+  >={Stealth[length=4pt,width=3.5pt]},
+  line cap=round, line join=round,
+  tok/.style={draw=exact, fill=exact!22, line width=0.5pt, rounded corners=0.6pt},
+  freed/.style={draw=mute, fill=white, densely dashed, line width=0.4pt, rounded corners=0.6pt},
+  st/.style={draw=state, fill=state!22, line width=0.6pt, rounded corners=1.2pt,
+             minimum width=0.62cm, minimum height=0.46cm, inner sep=0pt},
+  upd/.style={draw=ink, fill=white, circle, line width=0.5pt, minimum size=0.58cm, inner sep=0pt},
+  flow/.style={->, line width=0.6pt, draw=ink},
+  span/.style={<->, draw=mute, line width=0.4pt, >={Stealth[length=3pt,width=2.6pt]}},
+]
+
+% ---- lock-out boundaries (shared by both panels) ---------------------------
+\foreach \x/\k in {3/1, 5.5/2} {
+  \draw[mute, dashed, line width=0.4pt] (\x,0) -- (\x,4.38);
+  \node[anchor=south, inner sep=1pt] at (\x,4.40) {lock out};
+}
+
+% Each box is a labeled span of tokens. The three windows share the time
+% coordinates of the state updates and the memory curve underneath.
+\foreach \lo/\hi/\labeltext in {
+  0/1.17/prompt, 1.17/2.15/result, 2.15/3/reply,
+  3/4.55/follow-up, 4.55/5.5/reply
+}{
+  \draw[freed] (\lo+0.03,3.40) rectangle (\hi-0.03,3.86);
+  \node[font=\footnotesize, inner sep=0pt]
+    at ({(\lo+\hi)/2},3.63) {\labeltext};
+}
+\foreach \lo/\hi/\labeltext in {5.5/6.64/prompt, 6.64/8/reasoning}{
+  \draw[tok] (\lo+0.03,3.40) rectangle (\hi-0.03,3.86);
+  \node[font=\footnotesize, inner sep=0pt]
+    at ({(\lo+\hi)/2},3.63) {\labeltext};
+}
+\foreach \a/\b/\turn in {0.06/2.94/1, 3.06/5.44/2, 5.56/7.94/3}{
+  \draw[span] (\a,4.12) --
+    node[fill=white, inner sep=1.5pt, text=ink] {turn \turn} (\b,4.12);
+}
+
+% ---- compaction into the linear state --------------------------------------
+\node[st]  (S0) at (0.25,2.40) {$S_0$};
+\node[upd] (f1) at (1.50,2.40) {$f_\theta$};
+\node[st]  (S1) at (3.00,2.40) {$S_1$};
+\node[upd] (f2) at (4.25,2.40) {$f_\theta$};
+\node[st]  (S2) at (5.50,2.40) {$S_2$};
+
+\draw[flow] (S0) -- (f1);
+\draw[flow] (f1) -- (S1);
+\draw[flow] (S1) -- (f2);
+\draw[flow] (f2) -- (S2);
+
+\foreach \a/\b/\f in {0.06/2.94/f1, 3.06/5.44/f2} {
+  \pgfmathsetmacro{\midpoint}{(\a+\b)/2}
+  \draw[line width=0.5pt]
+    (\a,3.31) .. controls +(0,-0.07) and +(-0.13,0) .. (\a+0.22,3.25)
+    -- (\midpoint-0.15,3.25)
+    .. controls +(0.09,0) and +(-0.05,0.06) .. (\midpoint,3.17)
+    .. controls +(0.05,0.06) and +(-0.09,0) .. (\midpoint+0.15,3.25)
+    -- (\b-0.22,3.25)
+    .. controls +(0.13,0) and +(0,-0.07) .. (\b,3.31);
+  \draw[flow] ({(\a+\b)/2},3.17) -- (\f.north);
+}
+\node[anchor=west, inner sep=2pt] at (1.56,2.93) {compact};
+\node[anchor=north, inner sep=1pt] at (1.50,2.04) {learned update};
+
+% ---- read-out for the current token ----------------------------------------
+\node[draw=ink, line width=0.6pt, rounded corners=2pt, fill=white,
+      minimum width=1.4cm, minimum height=0.6cm, inner sep=0pt] (A) at (9.90,3.015) {attention};
+\draw[flow, draw=exact] (8.03,3.63) -| node[pos=0.25, above, text=exact] {exact softmax} (A.north);
+\draw[flow, draw=state] (S2.east)  -| node[pos=0.25, below, text=state] {linear read-out} (A.south);
+\draw[flow] (A.east) -- ++(0.6,0) node[right, inner sep=2pt] {$o_t$};
+
+% ---- memory over the same token axis ---------------------------------------
+\fill[exact!9] (3,0.431) -- (8,1.150) -- (8,0.509) -- (5.5,0.150) -- (5.5,0.509) -- (3,0.150) -- cycle;
+\node[text=exact!80!black, font=\footnotesize\itshape] at (6.62,0.64) {memory saved};
+
+% \draw[state, densely dotted, line width=0.6pt] (0,0.15) -- (8,0.15);
+\draw[state, densely dotted, line width=0.8pt]
+  (-0.06,0.15) -- (8,0.15);
+\draw[mute, dashed, line width=0.8pt] (0,0) -- (8,1.150) node[right, text=ink, inner sep=2pt] {full attention};
+\draw[exact, line width=1pt] (0,0.150) -- (3,0.581) -- (3,0.150) -- (5.5,0.509) -- (5.5,0.150) -- (8,0.509)
+  node[right, text=exact, inner sep=2pt] {LILO};
+
+\draw[->, line width=0.5pt] (0,0) -- (8.75,0) node[right, inner sep=2pt] {tokens};
+\draw[->, line width=0.5pt] (0,0) -- (0,1.42);
+\node[rotate=90, anchor=south, inner sep=1pt] at (-0.52,0.66) {memory};
+% \draw[line width=0.5pt] (0,0.15) -- (-0.06,0.15) node[left, inner sep=1.5pt] {$|S|$};
+\node[anchor=east, text=state, inner sep=2pt]
+  at (-0.08,0.15) {$|S|$};
+\foreach \x/\l in {3/\tau_1, 5.5/\tau_2, 8/t} {
+  \draw[line width=0.5pt] (\x,0) -- (\x,-0.06);
+  \node[anchor=north, inner sep=1.5pt] at (\x,-0.07) {$\l$};
+}
+
+% ---- legend (next to top diagram) ------------------------------------------
+\begin{scope}[yshift=3.5cm]
+
+\draw[freed] (10.15,0.93) rectangle ++(0.44,0.3);
+\node[anchor=west, inner sep=0pt] at (10.72,1.08) {compacted span};
+
+\draw[tok] (10.15,0.50) rectangle ++(0.44,0.3);
+\node[anchor=west, inner sep=0pt] at (10.72,0.65) {live KV cache};
+
+\draw[draw=state, fill=state!22, line width=0.6pt,
+      rounded corners=1.2pt]
+      (10.15,0.07) rectangle ++(0.44,0.3);
+\node[anchor=west, inner sep=0pt] at (10.72,0.22) {linear state};
+
+\end{scope}
+
+% % ---- legend ----------------------------------------------------------------
+% \draw[freed] (10.15,0.93) rectangle ++(0.44,0.3);
+% \node[anchor=west, inner sep=0pt] at (10.72,1.08) {compacted span};
+% \draw[tok]   (10.15,0.50) rectangle ++(0.44,0.3);
+% \node[anchor=west, inner sep=0pt] at (10.72,0.65) {live KV cache};
+% \draw[draw=state, fill=state!22, line width=0.6pt, rounded corners=1.2pt] (10.15,0.07) rectangle ++(0.44,0.3);
+% \node[anchor=west, inner sep=0pt] at (10.72,0.22) {linear state};
+
+\end{tikzpicture}
+\caption{\textbf{Lock-In Lock-Out attention across multiple turns.}
+One KV group learns to lock out at $\tau_1$ and $\tau_2$, shown here at turn boundaries. At each lock-out, $f_\theta$ compresses the whole cached window into the linear-attention state and frees its KV entries. At token $t$, the group accesses information from the first two turns through $S_2$, while using exact softmax
+attention over the tokens accumulated so far in the third turn. The lower schematic shows how memory usage returns to the fixed state size $|S|$ after each lock-out.} \label{fig:method}
+\end{figure}
+
+
+
+\section{Methods}
+
+Softmax attention recalls past tokens exactly, but its key–value (KV) cache grows linearly with context length. Linear attention uses constant memory~\cite{sieberling2026triadic}
+, but its recall is lossy. Lock-In Lock-Out (LILO) lets a model move between the two regimes at test time (Figure~\ref{fig:dig}). Each KV group keeps a fixed-size linear-attention state S that summarizes the tokens it has compacted so far. While a group is \textit{locked in}, it caches keys and values as usual and applies exact softmax attention over this local window; older context is read through S. At a point chosen by the model, the group \textit{locks out}: the cached window (K, V) is compressed into the state by a learned update rule,
+\begin{equation}
+S_{\mathrm{new}} = f_\theta(S_{\mathrm{old}}, K, V),
+% S \gets f_\theta(S, K, V),
+\end{equation}
+and the cache is freed. The group then locks in again on the tokens that follow.
+
+We train the model so that both the lock-out decisions and the update rule $f_\theta$ are learned jointly with the rest of the network. Because $f_\theta$ is parametric, its capacity can be scaled to trade memory for recall, and the standard additive linear-attention update is a special case. At step t, a group stores the state plus the $w_t \leq t$ tokens seen since its last lock-out, i.e. $O(|S| + w_t)$ memory against $O(t)$ for full attention. Up to the constant-size state, LILO therefore never uses more memory than full attention, and it matches full attention exactly when the model never locks out.
+
+\section{Plan}
+In weeks 1 and 2 (Nov 19–Dec 2), we will learn the state compaction rules through continual pretraining on language modeling tasks. We will also evaluate the language modeling performance of several baselines, including softmax attention restricted to a sliding window (with linear attention elsewhere), full linear attention, and full softmax attention. This will be the most compute-intensive part of the plan, as several of the baselines will also require training.
+
+By week 3, we will present our poster focus on writing up our results. We will also conduct additional debugging and tuning if needed. Time permitting, we may experiment with different model sizes and further investigate the training dynamics of our models.
+\bibliographystyle{abbrvnat}
+\bibliography{references}
+
+
+
+
+\newpage
+\appendix
+
+\section{Decoder Architecture and Compaction Details}
+\label{app:decoder}
+
+Figure~\ref{fig:lilo-arch} summarizes the internal structure of a LILO layer during decoding and at a lock-out compaction boundary.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  x=1cm, y=1cm, font=\footnotesize, text=ink,
+  >={Stealth[length=4pt,width=3.5pt]},
+  line cap=round, line join=round,
+  la/.style={draw=state, fill=state!22, line width=0.6pt, rounded corners=1.5pt,
+             align=center, minimum width=1.12cm, minimum height=0.72cm, inner sep=2pt},
+  da/.style={draw=exact, fill=exact!22, line width=0.6pt, rounded corners=1.5pt,
+             align=center, minimum width=1.12cm, minimum height=0.72cm, inner sep=2pt},
+  pill/.style={line width=0.5pt, rounded corners=1.2pt, minimum height=0.42cm,
+               font=\scriptsize, inner sep=2.5pt},
+  tok/.style={draw=exact, fill=exact!22, line width=0.5pt, rounded corners=0.6pt},
+  freed/.style={draw=mute, fill=white, densely dashed, line width=0.4pt, rounded corners=0.6pt},
+  upd/.style={draw=ink, fill=white, circle, line width=0.55pt, minimum size=0.62cm, inner sep=0pt},
+  op/.style={draw=ink, fill=white, circle, line width=0.55pt, minimum size=0.42cm, inner sep=0pt},
+  flow/.style={->, line width=0.6pt, draw=ink},
+  ttl/.style={anchor=west, inner sep=0pt, font=\footnotesize\bfseries},
+]
+
+% ======================== (a) Hybrid LILO decoder ========================
+\begin{scope}
+  \node[ttl] at (0,5.05) {(a) Hybrid LILO decoder};
+
+  \node[inner sep=2pt] (ht) at (2.75,0.15) {$h_t^\ell$};
+  \node[pill, draw=ink!65, fill=white] (q) at (2.75,0.88) {$q_t = W_Q h_t^\ell$};
+
+  \node[la] (LA) at (1.45,1.88) {LA};
+  \node[da] (DA) at (4.05,1.88) {DA};
+  \node[pill, draw=state, fill=state!15, minimum width=0.52cm] (St) at (0.30,1.88) {$S_t$};
+  \node[pill, draw=exact, fill=exact!15, minimum width=0.76cm] (KV) at (5.30,1.88) {$K, V$};
+
+  \node[pill, draw=state, fill=state!12, minimum width=0.72cm] (gLA) at (1.45,2.82) {$\tilde{\alpha}_t$};
+  \node[pill, draw=exact, fill=exact!12, minimum width=1.02cm] (gDA) at (4.05,2.82) {$1{-}\tilde{\alpha}_t$};
+  \node[font=\scriptsize, text=mute, inner sep=1.5pt] (gctrl) at (2.75,2.82) {$\alpha_t(h_t^\ell)$};
+
+  \node[op] (sum) at (2.75,3.52) {$+$};
+  \node[op] (mul) at (2.75,4.22) {$\odot$};
+  \node[anchor=west, font=\scriptsize, inner sep=2pt] (og) at (3.55,4.22) {$\sigma(W_g h_t^\ell)$};
+
+  \draw[flow] (ht.north) -- (q.south);
+  \draw[flow] (q.west) -| (LA.south);
+  \draw[flow] (q.east) -| (DA.south);
+  \draw[flow, draw=state] (St.east) -- (LA.west);
+  \draw[flow, draw=exact] (KV.west) -- (DA.east);
+
+  \draw[flow, draw=state] (LA.north) -- (gLA.south);
+  \draw[flow, draw=exact] (DA.north) -- (gDA.south);
+  \draw[->, densely dashed, line width=0.45pt, draw=mute] (gctrl.west) -- (gLA.east);
+  \draw[->, densely dashed, line width=0.45pt, draw=mute] (gctrl.east) -- (gDA.west);
+
+  \draw[flow, draw=state] (gLA.north) |- (sum.west);
+  \draw[flow, draw=exact] (gDA.north) |- (sum.east);
+  \draw[flow] (sum.north) -- node[left, font=\scriptsize, inner sep=2pt] {$o_t$} (mul.south);
+  \draw[flow] (og.west) -- (mul.east);
+  \draw[flow] (mul.north) -- (2.75,4.78)
+    node[right, font=\scriptsize, inner sep=2pt] {$\tilde{o}_t \to h_t^{\ell+1}$};
+\end{scope}
+
+% ======================== (b) DA -> LA compaction ========================
+\begin{scope}[xshift=6.85cm]
+  \node[ttl] at (0,5.05) {(b) Compaction at lock-out $\tau$};
+
+  % token sequence strip
+  \draw[freed] (0.10,3.70) rectangle (1.76,4.16);
+  \node[font=\scriptsize, text=mute] at (0.93,3.93) {compacted};
+
+  \draw[tok] (1.82,3.70) rectangle (3.86,4.16);
+  \node[font=\scriptsize] at (2.84,3.93) {cached window};
+
+  \draw[draw=mute, dotted, line width=0.5pt, rounded corners=0.6pt, fill=white]
+    (3.98,3.70) rectangle (5.85,4.16);
+  \node[font=\scriptsize, text=mute] at (4.915,3.93) {future $X_{\tau+1:T}$};
+
+  \draw[mute, dashed, line width=0.45pt] (3.92,3.48) -- (3.92,4.34);
+  \node[anchor=south, font=\scriptsize, inner sep=1pt] at (3.92,4.36) {lock out $\tau$};
+
+  % compaction flow DA -> f_theta -> LA
+  \node[la]  (LA2) at (1.05,2.28) {LA\\[-1pt]{\scriptsize $S_t$}};
+  \node[upd] (f)   at (2.85,2.28) {$f_\theta$};
+  \node[da]  (DA2) at (4.65,2.28) {DA\\[-1pt]{\scriptsize $(K,V)$}};
+
+  \draw[flow, draw=exact] (2.84,3.70) -- (2.84,3.22) -| (DA2.north);
+  \draw[flow, draw=exact] (DA2.west) -- node[above, font=\scriptsize, text=exact] {evict} (f.east);
+  \draw[flow, draw=state] (f.west) -- node[above, font=\scriptsize, text=state] {update} (LA2.east);
+
+  % compaction objective box
+  \draw[draw=mute, dashed, rounded corners=2pt, fill=black!3, line width=0.45pt]
+    (0.10,0.08) rectangle (5.85,1.12);
+  \node[font=\footnotesize] at (2.975,0.78)
+    {$\min_{S_\tau}\;\mathcal{L}\big(p_{S_\tau}(X_{\tau+1:T}\mid X_{\le\tau})\big)$};
+  \node[font=\scriptsize, text=mute] at (2.975,0.32)
+    {I: MSE $\cdot$ II: TTT $\cdot$ IV: amortized $f_\theta$ / synth.\ grad.};
+
+  \draw[->, densely dashed, line width=0.55pt, draw=ink!75]
+    (2.85,1.12) -- (f.south)
+    node[pos=0.46, right, font=\scriptsize, text=ink!80, inner sep=2.5pt]
+    {trains $S_\tau$ / $f_\theta$};
+\end{scope}
+
+\end{tikzpicture}
+\caption{\textbf{LILO decoder readout and DA$\to$LA compaction.}
+\emph{(a)} At step $t$, the query $q_t = W_Q h_t^\ell$ reads older context from the linear state $S_t$ and recent tokens from the live KV cache $(K, V)$. The two paths are combined by a learned mixing gate $\tilde{\alpha}_t$ (clamped to $0$ prior to the first compaction) followed by an elementwise output gate $\sigma(W_g h_t^\ell)$.
+\emph{(b)} At lock-out $\tau$, the update rule $f_\theta$ folds the cached window $(K, V)$ into $S_t$ and frees its KV entries; across Stages~I--IV, $f_\theta$ ranges from fixed-chunk MSE distillation to test-time optimization and amortized synthetic-gradient updates.}
+\label{fig:lilo-arch}
+\end{figure}
+
+\paragraph{Dual-path fusion and pre-compaction invariant.}
+At layer $\ell$ and step $t$, let $h_t^\ell \in \mathbb{R}^d$ be the layer input and $q_t = W_Q h_t^\ell$ the query vector. The KV group maintains a fixed-size linear-attention state $S_t$ summarizing all tokens compacted up to the most recent lock-out $\tau$, along with a live KV cache $(K, V)$ containing the $w_t = t - \tau$ tokens seen while locked in. The decoder fuses linear attention (LA) and exact dense softmax attention (DA) via a learned mixing gate $\alpha_t(h_t^\ell) \in [0, 1]$:
+\begin{equation}
+  o_t = \tilde{\alpha}_t \big(S_t \, q_t\big) + (1 - \tilde{\alpha}_t)\,\mathrm{Attn}(q_t, K, V),
+  \label{eq:app-fusion}
+\end{equation}
+with an optional feature map $\phi(q_t)$ and per-branch normalization on the LA readout to align output scales. Crucially, whenever no DA$\to$LA compaction has occurred yet ($\tau = 0$), the linear state holds no context and we mask the mixing weight to zero:
+\begin{equation}
+  \tilde{\alpha}_t = \mathbb{I}[\tau > 0] \cdot \alpha_t(h_t^\ell).
+  \label{eq:app-alpha-mask}
+\end{equation}
+Under Eq.~(\ref{eq:app-alpha-mask}), LILO matches standard softmax attention identically prior to the first lock-out (and over the entire sequence if a group never locks out).
+
+\paragraph{Output gating.}
+Following standard gated linear and hybrid attention blocks, we apply an elementwise input-dependent output gate prior to the output projection:
+\begin{equation}
+  \tilde{o}_t = o_t \odot \sigma(W_g h_t^\ell),
+  \label{eq:app-output-gate}
+\end{equation}
+where $\sigma(\cdot)$ is the sigmoid nonlinearity and $W_g$ is a learned projection.
+
+\section{Experimental Progression}
+\label{app:experiments}
+
+To separate the question of \emph{how} to compact cached context ($f_\theta$) from \emph{when} to compact ($\tau_i$), we organize our experiments into four stages, summarized in Table~\ref{tab:stages}.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Experimental stages for LILO Attention.} Each stage progressively relaxes fixed heuristics for either the compaction update $f_\theta$ or the lock-out schedule $\tau_i$.}
+\label{tab:stages}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l p{2.1cm} p{2.3cm} p{2.9cm} p{3.6cm}@{}}
+\toprule
+\textbf{Stage} & \textbf{Variant} & \textbf{Lock-out (when)} & \textbf{Update $f_\theta$ (how)} & \textbf{Training / adaptation objective} \\
+\midrule
+I   & Fixed chunk & Fixed window $B$ ($\tau_k = kB$) & Lightweight fixed-form update & Output-matching MSE with LoRA (plus optional LM loss) \\
+II  & Test-time training (TTT) & Fixed $B$ (initially) & Iterative state optimization on $S_\tau$ & Minimize continuation loss $\mathcal{L}(p_{S_\tau}(X_{\tau+1:T}\mid X_{\le\tau}))$ to recover DA predictions \\
+III & Dynamic chunking probe & Learned probe or token trigger & Best compactor from Stages~I--II & Joint task/LM loss with KV-cache memory regularizer \\
+IV  & Expressive $f_\theta$ (extension) & Fixed or dynamic $\tau_i$ & High-capacity amortized $f_\theta$ & Single-shot amortized update approximating future gradients (synthetic gradients) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Stage~I: Fixed chunk size with MSE distillation and LoRA.}
+As our controlled baseline, we prescribe a fixed chunk size $B$ so that lock-out triggers deterministically every $B$ tokens ($\tau_k = kB$). Initializing from a pretrained dense Transformer, we attach LoRA adapters alongside trainable parameters for the LA path, gating network, and a lightweight state update $f_\theta$, and train with output-matching MSE against the dense-attention teacher under the fixed compaction schedule. Sweeping $B$ establishes the baseline accuracy--memory frontier.
+
+\paragraph{Stage~II: Test-time training (TTT) for compaction.}
+Rather than relying on a fixed heuristic update, we train and execute compaction so that the compacted state $S_\tau$ recovers the next-token predictive distribution that dense attention would have produced over the evicted prefix. At a lock-out boundary $\tau$, the ideal compaction objective minimizes the continuation loss over subsequent tokens $X_{\tau+1:T}$:
+\begin{equation}
+  \min_{S_\tau} \; \mathcal{L}\!\left(p_{S_\tau}\!\left(X_{\tau+1:T} \mid X_{\le \tau}\right)\right).
+  \label{eq:app-ttt}
+\end{equation}
+During training, future tokens $X_{\tau+1:T}$ are available to supervise how compaction updates $S_\tau$. At test time, when future tokens are unobserved, Stage~II performs test-time optimization on $S_\tau$ against a local self-supervised surrogate over the cached window (such as matching dense-attention predictions or outputs within the chunk) so that LA preserves DA's predictive behavior after eviction.
+
+\paragraph{Stage~III: Dynamic chunking probe.}
+We next remove the fixed chunk size $B$ and let the model decide when to lock out. We evaluate lightweight dynamic triggers, including a hidden-state probe predicting lock-out decisions from $h_t^\ell$ and an explicit token-triggered mechanism in which generating a dedicated control token (e.g., \tok{<lockout>}) signals that the preceding span should be folded into $S_t$ and cleared from the KV cache. Comparing Stage~III against Stage~I at matched average cache size $\bar{w}_t$ isolates the value of adaptive lock-out timing.
+
+\paragraph{Stage~IV: Expressive compaction networks and synthetic gradients.}
+Running explicit multi-step TTT (Stage~II) at every lock-out increases compaction latency and relies on local surrogate losses because $X_{\tau+1:T}$ is unknown at inference time. As an extension of Stage~II, we increase the capacity of $f_\theta(S_{\mathrm{old}}, K, V)$ so that it amortizes the optimization in Eq.~(\ref{eq:app-ttt}) into a single forward pass. Conceptually, this mirrors synthetic gradients% \citep{jaderberg2017decoupled} % TODO: add citation
+: during training, true future tokens supply exact gradients $\nabla_{S_\tau}\mathcal{L}(p_{S_\tau}(X_{\tau+1:T}\mid X_{\le\tau}))$, and $f_\theta$ learns to predict an equivalent state update directly from the local state and cached window $(S_{\mathrm{old}}, K, V)$.
+
+\section{Evaluation Benchmarks and Metrics}
+\label{app:evals}
+
+\paragraph{Benchmarks.}
+We compare Stages~I--IV against full softmax attention, full linear attention, and sliding-window softmax paired with linear attention across three targeted benchmarks:
+\begin{enumerate}
+  \item \textbf{Multi-Query Associative Recall (MQAR):} Controlled synthetic key--value retrieval across sequence lengths and compaction boundaries, measuring exact associative recall as a function of state size $|S|$ and chunk length.
+  \item \textbf{Multi-Turn Reasoning:} Multi-turn reasoning tasks with long intra-turn chains-of-thought, testing whether LILO retains exact working memory within a turn while compacting finished reasoning traces between turns.
+  \item \textbf{Theorem--Proof Alternation:} Structured sequences alternating between theorem statements and multi-step proofs, where later theorems and proofs depend on carrying forward results proved in earlier cycles while discarding verbose intermediate proof steps.
+\end{enumerate}
+
+\paragraph{Metrics.}
+Across all benchmarks and baselines, we evaluate four axes: (i)~\textbf{Accuracy} (exact match / pass rate and language-modeling perplexity); (ii)~\textbf{Memory} (peak and average combined footprint $|S| + w_t$ relative to full attention); (iii)~\textbf{Throughput} (prefill and decode tokens per second, including the amortized cost of $f_\theta$); and (iv)~\textbf{Reasoning Length vs.\ Latency}, tracing task accuracy and wall-clock latency as reasoning length and turn count scale.
+
+
+
+\end{document}
